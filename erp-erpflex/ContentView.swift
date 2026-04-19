@@ -18,6 +18,21 @@ extension Color {
 private let brandColor = Color(hex: "#20c997")
 
 
+
+extension DepositoAPI {
+    var corUI: Color {
+        if totalVencidos > 0  { return .red }
+        if totalCriticos > 0 { return .orange }
+        if ocupacaoPercentual > 85 { return Color( hex: "#f59f00")}
+        return brandColor
+    }
+    var raioMetros: CLLocationDistance { max(1500, Double(estoqueAtual) * 2.5) }
+    var badgeAlertas: Int { totalVencidos + totalCriticos}
+    var hasLocation: Bool { latitude != 0 || longitude != 0}
+    var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude ) }
+    var nomeAbreviado: String { nome.components(separatedBy: "").prefix(2).joined(separator: "")}
+    var ocupacaoFrac: Double { min(1.0, ocupacaoPercentual / 100.0)}
+}
 enum LoadState<T> {
     case loading
     case success(T)
@@ -41,8 +56,9 @@ extension LoteAPI {
         case "Disponivel": return "checkmark.circle.fill"
             case "Reservado":  return "lock.fill"         
             case "Em Transito": return "shippingbox.fill"
+            case "Vencido": return "exclamationmark.octagon.fill"
             case "Bloqueado":  return "hand.raised.fill"
-        default: return "circle"
+            default: return "circle"
         }
     }
     
@@ -129,19 +145,328 @@ struct ContentView: View {
         TabView{
             LotesAPIView()
                 .tabItem { Label("Lotes", systemImage: "shippingbox.fill")}
-            
+            AlertasAPIView()
+                .tabItem { Label("Alertas", systemImage: "bell.badge.fill")}
             RomaneioAPIView()
                 .tabItem { Label("Romaneio", systemImage: "truck.box.fill")}
+            
+            MapaAPIView()
+                .tabItem { Label("Mapa", systemImage: "map.fill")}
         }
         .tint(brandColor)
     }
 }
 
+
+struct AlertasAPIView: View {
+    @State private var state: LoadState<AlertasAPI> = .loading
+    
+    var body: some View{
+        NavigationStack() {
+            APIStateView(state: state, retry: carregar) {alertas in
+                List {
+                    Section {
+                        HStack(spacing: 0){
+                            AlertaKpi(valor: "\(alertas.resumo.totalVencidos)", label: "Vencidos", cor: .red)
+                            Divider().frame(height: 44)
+                            AlertaKpi(valor: "\(alertas.resumo.totalVencendo)", label: "Vencendo", cor: .orange)
+                            Divider().frame(height: 44)
+                            AlertaKpi(valor: "\(alertas.resumo.totalPontoPedido)", label: "Ponto Pedido", cor: .red)
+                            Divider().frame(height: 44)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    if !alertas.lotesVencidos.isEmpty {
+                        Section {
+                            ForEach(alertas.lotesVencidos) { AlertaLoteAPIRow(lote: $0, tipo: .vencido) }
+                        } header: {
+                            Label("Vencidos (\(alertas.lotesVencidos.count))", systemImage: "exclamationmark.octagon.fill").foregroundColor(.red)
+                        }
+                    }
+                    
+                    if !alertas.lotesVencendo.isEmpty {
+                        Section {
+                            ForEach(alertas.lotesVencendo) { AlertaLoteAPIRow(lote: $0, tipo: .vencendo) }
+                        } header: {
+                            Label("Vencendo (\(alertas.lotesVencendo.count))", systemImage: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                        }
+                    }
+                    
+                    if !alertas.pontoPedido.isEmpty {
+                        Section {
+                            ForEach(alertas.pontoPedido) {PontoPedidoAPIRow(produto: $0) }
+                            } header: {
+                                Label("Ponto de Pedido (\(alertas.pontoPedido.count))", systemImage: "cart.badge.fill").foregroundColor(brandColor)
+                            }
+                        }
+                        
+                        if alertas.lotesVencidos.isEmpty && alertas.lotesVencendo.isEmpty && alertas.pontoPedido.isEmpty {
+                            ContentUnavailableView("Tudo certo!", systemImage: "checkmark.seal.fill", description: Text("Nenhum alerta no momento"))
+                        }
+                    
+                }
+            }
+            .navigationTitle("Alertas")
+            .task {
+                await carregar()
+            }
+            .refreshable {
+                await carregar()
+            }
+           
+        }
+    }
+    func carregar() async {
+        state = .loading
+        do { state = .success(try await AlertaRepository.listar()) }
+        catch { state = .failure(error.localizedDescription)}
+    }
+}
+
+struct PontoPedidoAPIRow: View {
+    let produto: ProdutoAPI
+    var percentual: Double {
+        produto.estoqueMinimo > 0 ? Double(produto.estoqueTotal) / Double(produto.estoqueMinimo) : 0
+    }
+    var body: some View {
+        
+        VStack(alignment: .leading, spacing: 6){
+            HStack{
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(produto.nome).font(.subheadline).fontWeight(.semibold)
+                    Text(produto.codigo).font(.caption).foregroundColor(.secondary)
+                    
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2){
+                    Text("\(produto.estoqueTotal) /  \(produto.estoqueMinimo)")
+                        .font(.subheadline).fontWeight(.bold)
+                        .foregroundColor(produto.estoqueTotal == 0 ? .red : .orange)
+                    Text("atual / mínimo").font(.caption2).foregroundColor(.secondary)
+                }
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.gray.opacity(0.12)).frame(height: 6)
+                    Capsule().fill(produto.estoqueTotal == 0 ? Color.red : Color.orange)
+                        .frame(width: geo.size.width * min(percentual, 1.0), height: 6)
+                    Rectangle().fill(brandColor).frame(width: 2, height: 12)
+                        .offset(x: geo.size.width * (Double(produto.pontoPedido) / Double(produto.estoqueTotal)) - 1)
+                }
+            }
+            .frame(height: 6)
+            Text("Fornecedor: \(produto.fornecedorPadrao)").font(.caption2).foregroundColor(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct AlertaKpi: View {
+    let valor: String; let label: String; let cor: Color
+    var body: some View {
+        VStack(spacing: 4){
+            Text(valor).font(.title2).fontWeight(.bold).foregroundColor(cor)
+            Text(label).font(.caption).foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+enum TipoAlertaAPI { case vencido, vencendo}
+
+struct AlertaLoteAPIRow: View {
+    let lote: LoteAPI; let tipo: TipoAlertaAPI
+    var body: some View {
+        HStack(spacing: 12){
+            Image(systemName: tipo == .vencido ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                .foregroundColor(tipo == .vencido ? .red: .orange).font(.title3)
+            
+            VStack(alignment: .leading, spacing: 2){
+                Text(lote.produtoNome).font(.subheadline).fontWeight(.semibold)
+                Text(lote.numero).font(.caption).foregroundColor(.secondary)
+                Text(lote.depositoNome).font(.caption).foregroundColor(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2){
+                Text("\(lote.quantidade) un").font(.subheadline).fontWeight(.bold)
+                if let dias = lote.diasParaVencer {
+                    Text(dias < 0 ? "\(abs(dias))d atrás" : "em \(dias)d")
+                        .font(.caption2).foregroundColor(tipo == .vencido ? .red : .orange)
+                }
+            }
+        }
+        .padding(.vertical, 12)
+        
+    }
+    
+}
+
+struct MapaAPIView: View {
+    
+    @State private var state: LoadState<[DepositoAPI]> = .loading
+    @State private var camera: MapCameraPosition = .region(
+        MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: -23.39, longitude: -47.01), latitudinalMeters: 180_000, longitudinalMeters: 180_000)
+    )
+    @State private var selecionado: DepositoAPI?
+    @State private var satelite = true
+    
+    var depositos: [DepositoAPI] {
+        guard case .success(let deps) = state else {return [] }
+        return deps.filter { $0.hasLocation}
+    }
+    
+    
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                Map(position: $camera) {
+                    ForEach(depositos) { dep in
+                        MapCircle(center: dep.coordinate, radius: dep.raioMetros)
+                            .foregroundStyle(dep.corUI.opacity(0.2))
+                            .stroke(dep.corUI, lineWidth: 2)
+                        Annotation("", coordinate: dep.coordinate) {
+                            DepositoAPIPing(deposito: dep, selecionado: selecionado?.id == dep.id)
+                                .onTapGesture {
+                                    withAnimation { selecionado = (selecionado?.id == dep.id) ? nil : dep}
+                                }
+                        }
+                    }
+                
+                }
+                .mapStyle(satelite ? .hybrid(elevation: .realistic) : .standard)
+                .ignoresSafeArea()
+                
+                if case .loading = state {
+                    ProgressView("Carregando...")
+                        .padding(16).background(.regularMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: 12)).padding()
+                }
+                
+                VStack(spacing: 8) {
+                    if let dep = selecionado {
+                        DepositoAPICard(deposito: dep) { withAnimation { selecionado = nil }}
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .padding(.horizontal, 16)
+                    }
+                    HStack {
+                        Button { withAnimation {satelite.toggle() }} label: {
+                            Image(systemName: satelite ? "map" : "globe.americas.fill")
+                                .padding(8).background(.regularMaterial).clipShape(Circle())
+                        }
+                        Spacer()
+                        HStack(spacing: 8){
+                            LegendaItem(cor: .red, label: "Vencido")
+                            LegendaItem(cor: .orange, label: "Crítico")
+                            LegendaItem(cor: brandColor, label: "Normal")
+
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.regularMaterial).clipShape(Capsule())
+                    }
+                    .padding(.horizontal, 16).padding(.bottom,12)
+                }
+            }
+            .navigationBarTitle("Mapa de Depósitos")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await carregar()}
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing){
+                    Text("\(depositos.count) CDs").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            
+        }
+    }
+    
+    func carregar() async {
+        state = .loading
+        do { state = .success(try await DepositoResponsitory.listar()) }
+        catch { state = .failure(error.localizedDescription)}
+    }
+}
+
+struct DepositoAPICard: View {
+    let deposito: DepositoAPI; let onDismiss: () -> Void
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(alignment: .top){
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(deposito.nome).font(.headline)
+                    Text("\(deposito.cidade) - \(deposito.estado)").font(.caption).foregroundColor(.secondary)
+                    Text(deposito.endereco).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(action: onDismiss){
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).font(.title)
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Ocupaçao do CD").font(.caption2).foregroundColor(.secondary)
+                    Spacer()
+                    Text("\(Int(deposito.ocupacaoFrac * 100))% de \(deposito.capacidadeUnidades) un")
+                        .font(.caption2).fontWeight(.semibold)
+                        .foregroundColor(deposito.ocupacaoFrac > 0.85 ? .orange : .secondary)
+                }
+                HStack(spacing: 0 ){
+                    CDKpiTite(valor: "\(deposito.estoqueAtual) un", label: "Estoque", icone: "shippingbox.fill", cor: brandColor)
+                    Divider().frame(height: 40)
+                    CDKpiTite(valor: "\(deposito.totalVencidos) un", label: "Estoque", icone: "exclamationmark.octagon.fill", cor: deposito.totalVencidos > 0 ? .red : .secondary)
+                    Divider().frame(height: 40)
+                    CDKpiTite(valor: "\(deposito.totalCriticos) un", label: "Estoque", icone: "exclamationmark.triangle.fill", cor: deposito.totalCriticos > 0 ? .orange : .secondary)
+                    Divider().frame(height: 40)
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.gray.opacity(0.15)).frame(height: 8)
+                        Capsule().fill(deposito.ocupacaoFrac > 0.85 ? Color.orange : deposito.corUI)
+                            .frame(width: geo.size.width * deposito.ocupacaoFrac, height: 8)
+                    }
+                }
+                .frame(height: 8)
+            }
+        }
+        .padding(16).background(.regularMaterial).clipShape(RoundedRectangle(cornerRadius: 16 )).shadow(radius: 8, y: 2)
+    }
+}
+
+struct DepositoAPIPing: View {
+    
+    let deposito: DepositoAPI; let selecionado: Bool
+    var body: some View {
+        ZStack(alignment: .topTrailing){
+            VStack(spacing: 2){
+                ZStack {
+                    Circle().fill(.background)
+                        .frame(width: selecionado ? 40 : 30, height: selecionado ? 40 : 30)
+                        .overlay(Circle().stroke(deposito.corUI, lineWidth: selecionado ? 3 : 2))
+                        .shadow(color: deposito.corUI.opacity(0.35), radius: selecionado ? 5 : 2)
+                    Image(systemName: "building.2.fill")
+                        .font(.system(size: selecionado ? 15 : 11, weight: .semibold))
+                        .foregroundStyle(deposito.corUI)
+                }
+                if selecionado {
+                    Text(deposito.nomeAbreviado)
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 4).padding(.vertical,2)
+                        .background(.regularMaterial).cornerRadius(4)
+                }
+            }
+            
+        }
+        
+    }
+    
+}
+
+
+
+
 struct RomaneioAPIView: View {
     @State private var state: LoadState<[RomaneioAPI]> = .loading
     @State private var filtroStatus = "Todos"
     
-    let statusOpcoes = ["Todos", "Aberto", "Em transito", "Bloqueado", "Cancelado"]
+    let statusOpcoes = ["Todos", "Aberto", "Em Transito", "Bloqueado", "Cancelado"]
     
     var romaneiosFiltrados: [RomaneioAPI] {
         guard case .success(let roms) = state else {return [] }
@@ -198,10 +523,12 @@ struct DetalheRomaneioAPIView: View {
                 Section("Transporte") {
                     LabeledContent("Número", value: rom.numero)
                     LabeledContent("Data", value: rom.dataFormatada)
-                    LabeledContent("Motoristas", value: rom.motoristas)
+                    LabeledContent("Motoristas", value: rom.motorista)
                     LabeledContent("Placa", value: rom.placa)
 
-                    HStack { Text("Status"); Spacer(); StatusBadge(label: rom.status, color: rom.statusColor)}
+                    HStack { Text("Status"); Spacer();
+                        StatusBadge(label: rom.status, color: rom.statusColor)
+                    }
                 }
                 Section("Rota") {
                     Label(rom.origemNome, systemImage: "arrow.up.circle.fill").foregroundColor(.blue)
@@ -252,36 +579,166 @@ struct RomaneioMapaAPIView: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var route: MKRoute?
     @State private var calculando = true
+    @State private var erroRota: String?
+    @State private var mostrarNavegacao = false
+    
+    @Environment(\.dismiss) private var dismiss
     
     
     var body: some  View{
         NavigationStack {
-            ZStack(alignment: .bottom,) {
+            ZStack(alignment: .bottom) {
                 Map(position: $camera) {
                     Annotation(romaneio.origemNome, coordinate: romaneio.origemCoordinate) {
-                        //CDMapPin(nome: romaneio.origemNome, tipo: .origem)
+                        CDMapPin(nome: romaneio.origemNome, tipo: .origem)
                         
                     }
                     Annotation(romaneio.origemNome, coordinate: romaneio.origemCoordinate) {
-                        //CDMapPin(nome: romaneio.destinoNome, tipo: .origem)
+                        CDMapPin(nome: romaneio.destinoNome, tipo: .destino)
                         
                     }
                     if let route {
-                        //MapPolygon(route.polyline)
-                        //    .stroke(brandColor, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                        MapPolyline(route.polyline)
+                            .stroke(brandColor, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                                     
                     }
                 }
                 .mapStyle(.hybrid(elevation: .realistic))
                 .ignoresSafeArea()
+                
+                Group {
+                    if calculando {
+                        HStack(spacing: 10){
+                            ProgressView().tint(brandColor)
+                            Text("Calculando rota...").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .padding(16).background(.regularMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: 14)).padding()
+                    } else if let erroRota {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                            Text(erroRota).font(.caption).foregroundColor(.secondary)
+                        }
+                        .padding(16).background(.regularMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: 14)).padding()
+                    } else if let route {
+                        RotaCardAPI(romaneio: romaneio, route: route)  { mostrarNavegacao = true }
+                            .padding(.horizontal).padding(.bottom, 12)
+                    }
+                    
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            .confirmationDialog("Abri navegaçao em...", isPresented: $mostrarNavegacao, titleVisibility: .visible){
+                Button("Apple Maps") { abrirAppleMaps() }
+                Button("Cancelar", role: .cancel) {}
+
+            }
+            .navigationTitle("Rota - \(romaneio.numero)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) {Button("Fechar") { dismiss() } } }
+            
+        }
+        .task { await calcularRota() }
+    }
+    
+    func calcularRota() async {
+        let req = MKDirections.Request()
+        req.source = MKMapItem(placemark: MKPlacemark(coordinate: romaneio.origemCoordinate))
+        req.destination = MKMapItem(placemark: MKPlacemark(coordinate: romaneio.destinoCoordinate))
+        req.transportType = .automobile
+        
+        do {
+            let resp = try await MKDirections(request: req).calculate()
+            await MainActor.run {
+                route = resp.routes.first
+                
+                if let r = resp.routes.first {
+                    let rect = r.polyline.boundingMapRect
+                    camera = .rect(rect.insetBy(dx: -rect.width * 0.25, dy: -rect.height * 0.25))
+                }
+                calculando = false
+            }
+        } catch {
+            await MainActor.run { erroRota = "Nao foi possível calcular a rota." ; calculando = false }
+        }
+    }
+    
+    func abrirAppleMaps() {
+        let lat = romaneio.destinoLatitude, lon = romaneio.destinoLongitude
+        if let url = URL(string: "maps://?daddr=\(lat), \(lon)&dirflg=d") {
+            UIApplication.shared.open(url)
         }
     }
 }
 
-
-// TODO: PROXIMO VIDEO PARTE 2 ---------------------
+struct RotaCardAPI : View {
+   
+    let romaneio: RomaneioAPI; let route: MKRoute; let onNavegar: () -> Void
+    var km: String { String(format: "%.0F km", route.distance / 1000)}
+    var tempo: String { let m = Int(route.expectedTravelTime / 60); return m < 60 ? "\(m)" : "\(m/60)h \(m%60)min" }
     
+    var body: some View {
+        VStack(spacing: 12){
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(romaneio.numero).font(.headline)
+                    HStack(spacing: 6) {
+                        StatusBadge(label: romaneio.status, color: romaneio.statusColor)
+                        Label(romaneio.placa, systemImage: "truck.box.fill").font(.caption2).foregroundColor(.secondary)
+                    }
+                    
+                    HStack(spacing: 4) {
+                        Text(romaneio.origemNome).font(.caption).foregroundColor(.blue)
+                        Image(systemName: "arrow.right").font(.caption2).foregroundColor(.secondary)
+                        Text(romaneio.destinoNome).font(.caption).foregroundColor(brandColor)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 4) { Image(systemName: "road.lanes").font(.caption).foregroundColor(brandColor); Text(km).font(.subheadline).fontWeight(.bold)
+                    }
+                    HStack(spacing: 4) { Image(systemName: "clock.fill").font(.caption).foregroundColor(.secondary); Text(tempo).font(.subheadline).fontWeight(.bold)
+                    }
+                }
+                }
+                    
+                    HStack {
+                        Label("\(romaneio.itens?.count ?? 0) tipo(s)", systemImage: "shippingbox.fill").font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        Label("\(romaneio.quantidadeTotal) un", systemImage: "number.circle.fill").font(.caption).foregroundColor(.secondary)
+                    }
+                    Button(action: onNavegar) {
+                        Label("Navegar até o destino", systemImage: "arrow.triagle.turn.up.rigth.circle.fill")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .foregroundColor(.white).background(brandColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            .padding(16).background(.regularMaterial).clipShape(RoundedRectangle(cornerRadius: 16)).shadow(radius: 8, y: 2)
+    }
+}
+
+
+enum TipoCDPin { case origem, destino }
+
+struct CDMapPin: View {
+    let nome: String; let tipo: TipoCDPin
+    var cor: Color {tipo == .origem ? Color.blue : brandColor}
+    var body: some View {
+        VStack(spacing: 2) {
+            ZStack {
+                Circle().fill(.background).frame(width: 40, height: 40)
+                    .overlay(Circle().stroke(cor, lineWidth: 3)).shadow(color: cor.opacity(0.4), radius: 4)
+                Image(systemName: "building.2.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(cor)
+            }
+            Text(nome.components(separatedBy: "").prefix(2).joined(separator: ""))
+                .font(.system(size: 9, weight: .bold)).padding(.horizontal, 5).padding(.vertical, 2)
+                .background(.regularMaterial).cornerRadius(4)
+        }
+    }
+}
     
         
 struct RomaneioAPIRow: View {
@@ -307,7 +764,7 @@ struct RomaneioAPIRow: View {
                     Text(".").font(.caption2)
                     Text("\(romaneio.quantidadeTotal) un").font(.caption2)
                     Text(".").font(.caption2)
-                    Text(romaneio.motoristas).font(.caption2)
+                    Text(romaneio.motorista).font(.caption2)
                     
                 }
                 .foregroundColor(.secondary)
@@ -325,15 +782,15 @@ struct LotesAPIView: View {
     @State private var filtroStatus = "Todos"
     @State private var searchText = ""
     
-    let statusOpcoes: [String] = ["Todos", "Disponivel", "Reservado", "Em transito", "Bloqueado", "Vencido"]
+    let statusOpcoes: [String] = ["Todos", "Disponivel", "Reservado", "Em Transito", "Bloqueado", "Vencido"]
     
     var lotesFiltrados: [LoteAPI] {
         guard case .success(let lotes) = state else {return []}
         return lotes.filter {
             (searchText.isEmpty ||
              $0.numero.localizedCaseInsensitiveContains(searchText) ||
-             $0.produtoName.localizedCaseInsensitiveContains(searchText) ||
-             $0.depositoName.localizedCaseInsensitiveContains(searchText)) &&
+             $0.produtoNome.localizedCaseInsensitiveContains(searchText) ||
+             $0.depositoNome.localizedCaseInsensitiveContains(searchText)) &&
             (filtroStatus == "Todos" || $0.status == filtroStatus)
         }
     }
@@ -414,14 +871,14 @@ struct LoteAPIRow: View {
                     Text(lote.numero).font(.subheadline).fontWeight(.semibold)
                     if lote.isVencido {
                         Image(systemName: "exclamationmark.octagon.fill").font(.caption).foregroundStyle(.red)
-                    } else {
+                    } else if lote.alertaVencimento {
                         Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
                     }
                 }
-                Text(lote.produtoName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(lote.produtoNome).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 HStack(spacing: 4) {
                     Image(systemName: "building.2.fill").font(.system(size: 9))
-                    Text(lote.depositoName).font(.caption2)
+                    Text(lote.depositoNome).font(.caption2)
                     Text(".").font(.caption2)
                     if let dias = lote.diasParaVencer {
                         Text(dias > 0 ? "Vence em \(dias)d" : "Venceu há \(abs(dias))d")
@@ -463,8 +920,10 @@ struct DetalheLoteAPIView: View {
             List {
                 Section("Rastreabilidade") {
                     LabeledContent("Numero do lote", value: lote.numero)
-                    LabeledContent("Produto", value: lote.produtoName)
-                    LabeledContent("Deposito", value: lote.depositoName)
+                    LabeledContent("Numero do serie", value: lote.numeroSerie)
+
+                    LabeledContent("Produto", value: lote.produtoNome)
+                    LabeledContent("Deposito", value: lote.depositoNome)
 
                 }
                 
@@ -512,7 +971,7 @@ struct DetalheLoteAPIView: View {
         }
 }
 
-    
+
 struct SearchBar: View {
     @Binding var text: String; let placeholder: String
     
@@ -523,8 +982,8 @@ struct SearchBar: View {
             if !text.isEmpty { Button { text = ""} label : { Image(systemName: "xmark.circle.fill")}}
         }
         .padding(12).background(Color(.systemBackground)).cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.gray.opacity(0.15)))
-            .padding(.horizontal).padding(.top,8))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.gray.opacity(0.15)))
+        .padding(.horizontal).padding(.top,8)
     }
 }
     
@@ -534,6 +993,7 @@ struct SearchBar: View {
         var body: some View {
             Button(action: action) {
                 Text(label).font(.caption).fontWeight(.medium)
+                    .foregroundColor(isSelected ? .white : .secondary)
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(isSelected ? color : Color(.systemBackground))
                     .cornerRadius(20)
@@ -551,6 +1011,32 @@ struct SearchBar: View {
                 .background(color.opacity(0.12)).cornerRadius(6)
         }
     }
+
+
+struct LegendaItem: View {
+    let cor: Color; let label: String
+    
+    var body: some View {
+        HStack(spacing: 4){
+            Circle().fill(cor).frame(width: 8, height: 8)
+            Text(label).font(.caption2).foregroundColor(.secondary)
+        }
+    }
+}
+
+
+struct CDKpiTite: View {
+    let valor: String; let label: String; let icone: String; let cor: Color
+    
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: icone).font(.caption).foregroundColor(cor)
+            Text(valor).font(.subheadline).fontWeight(.bold).foregroundColor( cor == .secondary ? .primary : cor)
+            Text(label).font(.caption2).foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
 
 #Preview {
     ContentView()

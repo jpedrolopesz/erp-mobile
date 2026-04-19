@@ -42,7 +42,7 @@ struct DetalheResponse<T: Decodable>: Decodable {
 struct DepositoAPI: Decodable, Identifiable{
     
     let id: String
-    let name: String
+    let nome: String
     let endereco: String
     let cidade: String
     let estado: String
@@ -56,7 +56,7 @@ struct DepositoAPI: Decodable, Identifiable{
     
     var corSaude: String {
         if totalVencidos > 0 {return "red"}
-        if totalCriticos > 0 {return "orage"}
+        if totalCriticos > 0 {return "orange"}
         
         return "green"
     }
@@ -77,7 +77,7 @@ struct ProdutoAPI: Decodable, Identifiable {
     let estoqueMinimo: Int
     let pontoPedido: Int
     let custoUnitario: Double
-    let forcedorPadrao: String
+    let fornecedorPadrao: String
     let estoqueTotal: Int
     
     var abaixoPontoPedido: Bool { estoqueTotal < pontoPedido }
@@ -88,10 +88,11 @@ struct LoteAPI: Decodable, Identifiable {
     
     let id: String
     let numero: String
+    let numeroSerie: String
     let produtoId: String
-    let produtoName: String
+    let produtoNome: String
     let depositoId: String
-    let depositoName: String
+    let depositoNome: String
     let dataFabricacao: String
     let dataValidade: String?
     let quantidade: Int
@@ -162,7 +163,7 @@ struct RomaneioAPI: Decodable, Identifiable {
     let destinoId: String
     let destinoLatitude: Double
     let destinoLongitude: Double
-    let motoristas: String
+    let motorista: String
     let placa: String
     let observacao: String
     let quantidadeTotal: Int
@@ -179,17 +180,18 @@ struct ItemRomaneioAPI: Decodable, Identifiable {
 }
 
 
+
 struct AlertasAPI: Decodable {
     let resumo: ResumoAlertasAPI
     let lotesVencidos: [LoteAPI]
     let lotesVencendo: [LoteAPI]
-    let pontoPerdido: [ProdutoAPI]
+    let pontoPedido: [ProdutoAPI]
 }
 
 struct ResumoAlertasAPI: Decodable {
-    let lotesVencidos: Int
-    let lotesVencendo: Int
-    let pontoPerdido: Int
+    let totalVencidos: Int
+    let totalVencendo: Int
+    let totalPontoPedido: Int
 }
 
 struct DepositoResponsitory {
@@ -256,7 +258,16 @@ struct RomaneioRepository {
 
 struct AlertaRepository {
     static func listar() async throws -> AlertasAPI {
-        let r: DetalheResponse<AlertasAPI> = try await APIService.fetchData("alertas")
-        return r.data
+        guard let url = URL(string: "\(APIService.baseURL)/alertas") else {
+            throw URLError(.badURL)
+        }
+        let (data, _) = try await URLSession.shared.data(from: url)
+        
+        // DEBUG: imprime o JSON bruto
+        print(String(data: data, encoding: .utf8) ?? "nil")
+        
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(AlertasAPI.self, from: data)
     }
 }
