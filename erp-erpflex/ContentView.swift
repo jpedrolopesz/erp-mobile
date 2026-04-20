@@ -143,13 +143,14 @@ struct APIStateView<T, Content: View>: View {
 struct ContentView: View {
     var body: some View {
         TabView{
+            DashboardFinanceiroView()
+                .tabItem { Label("Dashboard", systemImage: "chart.bar.fill")}
             LotesAPIView()
                 .tabItem { Label("Lotes", systemImage: "shippingbox.fill")}
             AlertasAPIView()
                 .tabItem { Label("Alertas", systemImage: "bell.badge.fill")}
             RomaneioAPIView()
                 .tabItem { Label("Romaneio", systemImage: "truck.box.fill")}
-            
             MapaAPIView()
                 .tabItem { Label("Mapa", systemImage: "map.fill")}
         }
@@ -172,7 +173,6 @@ struct AlertasAPIView: View {
                             AlertaKpi(valor: "\(alertas.resumo.totalVencendo)", label: "Vencendo", cor: .orange)
                             Divider().frame(height: 44)
                             AlertaKpi(valor: "\(alertas.resumo.totalPontoPedido)", label: "Ponto Pedido", cor: .red)
-                            Divider().frame(height: 44)
                         }
                         .padding(.vertical, 4)
                     }
@@ -466,7 +466,7 @@ struct RomaneioAPIView: View {
     @State private var state: LoadState<[RomaneioAPI]> = .loading
     @State private var filtroStatus = "Todos"
     
-    let statusOpcoes = ["Todos", "Aberto", "Em Transito", "Bloqueado", "Cancelado"]
+    let statusOpcoes = ["Todos", "Aberto", "Recebido", "Divergência", "Em Trânsito", "Bloqueado", "Cancelado"]
     
     var romaneiosFiltrados: [RomaneioAPI] {
         guard case .success(let roms) = state else {return [] }
@@ -480,7 +480,11 @@ struct RomaneioAPIView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(statusOpcoes, id: \.self) { op in
-                                FiltroChip(label: op, isSelected: filtroStatus == op, color: brandColor) {filtroStatus = op }
+                                
+                                
+                                FiltroChip(label: op, isSelected: filtroStatus == op, color: brandColor) {
+                                    filtroStatus = op
+                                }
                             }
                         }
                         .padding(.horizontal).padding(.vertical, 10)
@@ -782,7 +786,7 @@ struct LotesAPIView: View {
     @State private var filtroStatus = "Todos"
     @State private var searchText = ""
     
-    let statusOpcoes: [String] = ["Todos", "Disponivel", "Reservado", "Em Transito", "Bloqueado", "Vencido"]
+    let statusOpcoes: [String] = ["Todos", "Disponivel", "Reservado", "Em Trânsito", "Bloqueado", "Vencido"]
     
     var lotesFiltrados: [LoteAPI] {
         guard case .success(let lotes) = state else {return []}
@@ -930,20 +934,8 @@ struct DetalheLoteAPIView: View {
                 Section("Datas") {
                     LabeledContent("Fabricaçao", value: lote.fabricacaoFormatada)
                     LabeledContent("Validade", value: lote.validadeFormatada)
-                    
                     if let dias = lote.diasParaVencer {
-                        LabeledContent("Situaçao") {
-                            if dias < 0 {
-                                Label("Vencido há \(abs(dias))d", systemImage: "exclamationmark.octagon.fill")
-                                    .foregroundColor(.red).font(.caption)
-                            } else if dias < 30{
-                                Label("Vence em \(dias)d", systemImage: "exclamationmark.triangle.fill")
-                                    .foregroundColor(.orange).font(.caption)
-                            } else {
-                                Label("\(dias) dias", systemImage: "checkmark.circle.fill")
-                                    .foregroundColor(.green).font(.caption)
-                            }
-                        }
+                        LabeledContent("Situaçao", value: dias < 0 ? "Vencido há \(abs(dias))d" : dias < 30 ? "Vence em \(dias)d" : "\(dias) dias")
                     }
                 }
                 Section("Quantidade") {

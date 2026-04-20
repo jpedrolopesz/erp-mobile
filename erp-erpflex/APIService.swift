@@ -9,7 +9,8 @@ import Foundation
 
 struct APIService {
     
-    static let baseURL = "http://localhost:8002/api/v1"
+    static let baseURL = "http://localhost:8005/api/v1"
+    
     
     static func fetchData<T: Decodable>(_ endpoint: String) async throws -> T {
         guard let url = URL(string: "\(baseURL)/\(endpoint)") else {
@@ -271,3 +272,193 @@ struct AlertaRepository {
         return try decoder.decode(AlertasAPI.self, from: data)
     }
 }
+
+
+// MARK: Modelos Financeiros
+
+
+struct DashboardAPI: Decodable {
+    let kpis: DashboardKpisAPI
+    let giroMensal: [GiroMensalAPI]
+    let curvaAbc: [AbcItemAPI]
+    let mixEstoque: [MixCategoriaAPI]
+    let depositosStatus: [DepositoStatusAPI]
+    let acumulado: AcumuladoAPI
+}
+
+
+struct DashboardKpisAPI: Decodable {
+    
+    let valorEstoque: Double
+    let totalLotesAtivos: Int
+    let lotesVencidos: Int
+    let lotesVencendoTrintaDias: Int
+    let pedidosPendentes: Int
+    let romaneiosTransito: Int
+    let totalDepositos: Int
+    let ocupacaoMediaPct: Double
+    let saldoAtual: Double
+    let variacaoMesPct: Double
+    let roiAnualizadoPct: Double
+    let margemBrutaMedia: Double
+        
+
+}
+
+struct GiroMensalAPI: Decodable, Identifiable {
+    
+    var id: String { mesIso }
+    let mes: String
+    let mesIso: String
+    let entradas: Int
+    let saidas: Int
+    let parcial: Bool?
+}
+
+struct AbcItemAPI: Decodable, Identifiable {
+    
+    var id: String { produto }
+    let produto: String
+    let classe: String
+    let receitaSeisMeses: Double?
+    let pctAcum: Int
+}
+
+struct MixCategoriaAPI: Decodable, Identifiable {
+    var id: String { categoria }
+    let categoria: String
+    let pct: Int
+}
+
+struct DepositoStatusAPI: Decodable, Identifiable {
+    var id: String { abrev }
+    let abrev: String
+    let nome: String
+    let alertas: Int
+    let ocupacaoPct: Double
+}
+
+struct AcumuladoAPI: Decodable {
+    let periodo: String
+    let receitaBruta: Double
+    let lucroBruto: Double
+    let margemBrutaPct: Double
+    let lucroLiquido: Double
+    let margemLiquidaPct: Double
+    let ebitda: Double
+    let ebitdaPct: Double
+    let roiAnualizadoPct: Double
+    let giroEstoque: Double
+    let pontoEquilibrioMensal: Double
+}
+
+struct FinanceiroMesesResponse: Decodable {
+    let data: [MesDisponivel]
+}
+
+struct MesDisponivel: Decodable, Identifiable {
+    var id: String { mes }
+    let mes: String
+    let label: String
+    let parcial: Bool?
+}
+
+struct FluxoResponse: Decodable {
+    let mesFiltrado: String?
+    let mesesDisponiveis: [String]
+    let total: Int
+    let data: [FluxoMesAPI]
+}
+
+struct FluxoMesAPI: Decodable, Identifiable {
+    var id: String { mes }
+    let mes: String
+    let mesLabel: String
+    let saldoInicial: Int
+    let totalEntradas: Double
+    let totalSaidas: Double
+    let saldoPeriodo: Double
+    let saldoFinal: Double
+    let entradas: [NaturezaValor]
+    let saidas: [NaturezaValor]
+    let parcial: Bool?
+    var saldoNegativo: Bool { saldoPeriodo < 0 }
+}
+
+struct NaturezaValor: Decodable, Identifiable {
+    var id: String { natureza }
+    let natureza: String
+    let valor: Double
+}
+
+struct AcumuladoFinanceAPI: Decodable {
+    let data: AcumuladoAPI
+}
+
+// MARK: Modelos PERFIL
+
+struct PerfilAPI: Decodable {
+    let usuario: UsuarioAPI
+    let empresa: EmpresaAPI
+    let modulos: [ModuloAPI]
+}
+
+struct UsuarioAPI: Decodable {
+    let id: String
+    let nome: String
+    let cargo: String
+    let email: String
+    let perfilAcesso: String
+    let ultimoAcesso: String
+}
+
+struct EmpresaAPI: Decodable {
+    let razaoSocial: String
+    let cnpj: String
+    let segmento: String
+    let cidade: String
+    let estado: String
+    let totalCds: Int
+}
+
+struct ModuloAPI: Decodable, Identifiable {
+    var id: String { nome }
+    let nome: String
+    let icone: String
+}
+
+struct PerfilResponse: Decodable {
+    let data: PerfilAPI
+}
+
+// MARK: Repositorios
+
+struct DashboardRepository {
+    static func carregar() async throws -> DashboardAPI {
+        return try await APIService.fetchData("dashboard")
+    }
+}
+
+struct FinanceiroRepository {
+    static func meses() async throws -> [MesDisponivel] {
+        let r: FinanceiroMesesResponse = try await APIService.fetchData("financeiro/meses")
+        return r.data
+    }
+    static func fluxo(mes: String? = nil)async throws -> FluxoResponse {
+        let query = mes.map { "?mes=\($0)"} ?? ""
+        return try await APIService.fetchData("financeiro/fluxo\(query)")
+    
+    }
+    static func acumulado() async throws -> AcumuladoAPI {
+        let r: AcumuladoFinanceAPI = try await APIService.fetchData("financeiro/acumulado")
+        return r.data
+    }
+}
+
+struct PerfilRepository {
+    static func carregar() async throws -> PerfilAPI {
+        let r: PerfilResponse = try await APIService.fetchData("perfil")
+        return r.data
+    }
+}
+
